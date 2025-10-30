@@ -1,0 +1,347 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Ricerca Coupon - QR + WhatsApp</title>
+  <style>
+    :root{--bg:#000;--fg:#f3f3f3;--muted:#cfcfcf;--accent:#ff7a00;--btn-gray:#777}
+    html,body{height:100%;margin:0;background:var(--bg);color:var(--fg);font-family:Inter, 'Segoe UI', Roboto, Arial, sans-serif}
+    .container{max-width:980px;margin:24px auto;padding:18px}
+    h1{margin:0 0 12px;font-size:22px;color:var(--accent)}
+    .card{background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.04);padding:12px;border-radius:10px;margin-bottom:12px}
+    .small{font-size:13px;color:var(--muted)}
+    input[type=file]{color:var(--muted)}
+    .row{display:flex;gap:8px;align-items:center}
+    input[type=text]{flex:1;padding:10px;border-radius:8px;border:1px solid rgba(255,255,255,0.06);background:transparent;color:var(--fg)}
+    button{border:0;padding:10px 14px;border-radius:8px;cursor:pointer}
+    .btn-gray{background:var(--btn-gray);color:#fff}
+    .btn-orange{background:var(--accent);color:#000;font-weight:600}
+    .actions{display:flex;gap:8px;margin-top:8px}
+    table{width:100%;border-collapse:collapse;margin-top:10px}
+    th,td{text-align:left;padding:8px;border-bottom:1px solid rgba(255,255,255,0.04)}
+    th{font-weight:600;color:var(--muted);font-size:13px}
+    .no-results{color:#ff6b6b;margin-top:8px}
+    .qr-modal{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,0.75);z-index:999}
+    .qr-box{background:#0b0b0b;padding:14px;border-radius:12px;max-width:520px;width:92%;box-shadow:0 6px 30px rgba(0,0,0,0.6)}
+    .qr-close{background:transparent;border:0;color:var(--muted);float:right;font-size:18px}
+    .share-btn{background:transparent;border:1px solid rgba(255,255,255,0.06);padding:6px 8px;border-radius:8px;color:var(--muted);cursor:pointer}
+    .result-actions{display:flex;gap:6px;align-items:center}
+    .whatsapp{background:#25D366;color:#000;padding:8px 12px;border-radius:8px;font-weight:700;display:inline-flex;align-items:center;gap:8px;border:0}
+    .whatsapp img{width:20px;height:20px}
+    .meta {color:var(--muted);font-size:13px;margin-top:6px}
+    .controls{display:flex;gap:8px;align-items:center;margin-top:8px}
+    @media (max-width:520px){.row{flex-direction:column;align-items:stretch}.actions{flex-direction:column}}
+  </style>
+  <!-- html5-qrcode (CDN) -->
+  <script src="https://unpkg.com/html5-qrcode@2.4.0/minified/html5-qrcode.min.js"></script>
+</head>
+<body>
+  <div class="container">
+    <h1>Ricerca Coupon</h1>
+
+    <div class="card">
+      <div class="small">1) Carica il file CSV dell'inventario (prima riga: intestazioni).</div>
+      <div class="controls">
+        <input id="csvFile" type="file" accept=".csv" />
+        <button id="removeCsv" class="btn-gray">Rimuovi CSV</button>
+      </div>
+      <div class="small" style="margin-top:8px">Formato atteso (esempio di intestazione): <code>coupon,posizione,ripiano,cliente</code></div>
+      <div id="csvStatus" class="meta">Nessun file caricato.</div>
+    </div>
+
+    <div class="card">
+      <div class="small">2) Cerca il coupon manualmente o usa lo scanner QR.</div>
+      <div class="row">
+        <input id="searchInput" type="text" placeholder="Inserisci numero coupon..." />
+        <button id="scanBtn" class="btn-orange">Scansiona QR</button>
+        <button id="clearBtn" class="btn-gray">Pulisci</button>
+        <button id="downloadBtn" class="btn-gray">Scarica risultati</button>
+      </div>
+
+      <div style="margin-top:8px" class="small">Colonna coupon rilevata: <span id="detectedCol">—</span></div>
+
+      <div id="resultsInfo" class="small" style="margin-top:8px">Nessun file caricato.</div>
+      <div id="noResults" class="no-results" style="display:none">Nessun risultato</div>
+
+      <table id="resultsTable" style="display:none">
+        <thead>
+          <tr id="tableHead"></tr>
+        </thead>
+        <tbody id="tableBody"></tbody>
+      </table>
+
+      <div id="singleResult" style="margin-top:12px;display:none">
+        <div id="singleText"></div>
+        <div id="singleMeta" class="meta"></div>
+        <div style="margin-top:8px">
+          <button id="whatsappShare" class="whatsapp"><img src="https://upload.wikimedia.org/wikipedia/commons/6/6b/WhatsApp.svg" alt="WA">Condividi</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="small">Nota: il pulsante WhatsApp aprirà WhatsApp (o WhatsApp Web) con il messaggio pronto contenente <strong>Coupon + Posizione + Ripiano + Cliente</strong> se il coupon è presente nel CSV. Se non è presente, verrà condiviso solo il numero.</div>
+  </div>
+
+  <!-- Modal / scanner -->
+  <div id="qrModal" class="qr-modal">
+    <div class="qr-box">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+        <strong style="color:var(--fg)">Scansiona QR</strong>
+        <button id="closeQr" class="qr-close">✕</button>
+      </div>
+      <div id="qr-reader" style="width:100%"></div>
+      <div class="small" style="margin-top:8px">Inquadra il QR. Quando il codice viene letto, la ricerca verrà eseguita automaticamente.</div>
+    </div>
+  </div>
+
+  <script>
+    const STORAGE_KEY = 'ricerca_coupon_csv_text_v1';
+
+    // --- Funzioni CSV ---
+    function parseCSV(text) {
+      const rows = [];
+      let cur = '';
+      let row = [];
+      let inQuotes = false;
+      for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        const next = text[i+1];
+        if (ch === '"') {
+          if (inQuotes && next === '"') { cur += '"'; i++; }
+          else inQuotes = !inQuotes;
+        } else if (ch === ',' && !inQuotes) {
+          row.push(cur); cur = '';
+        } else if ((ch === '\n' || ch === '\r') && !inQuotes) {
+          if (cur !== '' || row.length) { row.push(cur); rows.push(row); row = []; cur = ''; }
+          if (ch === '\r' && next === '\n') i++;
+        } else {
+          cur += ch;
+        }
+      }
+      if (cur !== '' || row.length) { row.push(cur); rows.push(row); }
+      return rows;
+    }
+
+    function rowsToObjects(rows) {
+      if (!rows || rows.length === 0) return [];
+      const headers = rows[0].map(h => h.trim());
+      const data = rows.slice(1).map(r => {
+        const obj = {};
+        for (let i=0;i<headers.length;i++) obj[headers[i].toLowerCase()] = (r[i] || '').trim();
+        return obj;
+      });
+      return { headers: headers.map(h=>h.toLowerCase()), data };
+    }
+
+    // --- Variabili ---
+    let headers = [];
+    let data = [];
+    let couponCol = null;
+    let currentNumber = '';
+
+    const csvFile = document.getElementById('csvFile');
+    const searchInput = document.getElementById('searchInput');
+    const resultsTable = document.getElementById('resultsTable');
+    const tableHead = document.getElementById('tableHead');
+    const tableBody = document.getElementById('tableBody');
+    const resultsInfo = document.getElementById('resultsInfo');
+    const noResults = document.getElementById('noResults');
+    const clearBtn = document.getElementById('clearBtn');
+    const downloadBtn = document.getElementById('downloadBtn');
+    const detectedCol = document.getElementById('detectedCol');
+    const csvStatus = document.getElementById('csvStatus');
+    const removeCsv = document.getElementById('removeCsv');
+    const singleResult = document.getElementById('singleResult');
+    const singleText = document.getElementById('singleText');
+    const singleMeta = document.getElementById('singleMeta');
+    const whatsappShare = document.getElementById('whatsappShare');
+
+    // --- Caricamento CSV e persistenza ---
+    csvFile.addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const text = reader.result;
+        // salva nel localStorage
+        try { localStorage.setItem(STORAGE_KEY, text); } catch(e){ console.warn('Impossibile salvare CSV nel localStorage', e); }
+        loadCsvText(text);
+      };
+      reader.readAsText(file, 'UTF-8');
+    });
+
+    removeCsv.addEventListener('click', ()=>{
+      localStorage.removeItem(STORAGE_KEY);
+      headers = []; data = []; couponCol = null; currentNumber='';
+      detectedCol.textContent = '—'; csvStatus.textContent = 'CSV rimosso.';
+      resultsInfo.textContent = 'Nessun file caricato.'; resultsTable.style.display='none'; singleResult.style.display='none';
+    });
+
+    function loadCsvText(text) {
+      const rows = parseCSV(text);
+      const parsed = rowsToObjects(rows);
+      headers = parsed.headers; data = parsed.data;
+      couponCol = detectCouponColumn(headers);
+      detectedCol.textContent = couponCol || 'Non trovata - verrà cercato in tutte le colonne';
+      csvStatus.textContent = `Caricato: ${headers.join(', ')}`;
+      resultsInfo.textContent = `Caricati ${data.length} righe.`;
+      renderResults(data);
+    }
+
+    // al caricamento della pagina prova a caricare da localStorage
+    window.addEventListener('load', ()=>{
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        try { loadCsvText(saved); } catch(e){ console.warn('Errore parsing CSV salvato', e); }
+      }
+    });
+
+    function detectCouponColumn(hs) {
+      for (const h of hs) {
+        if (/coupon|cod|code|numero|n\b|id\b/.test(h)) return h;
+      }
+      return null;
+    }
+
+    function renderResults(arr) {
+      if (!arr || arr.length === 0) {
+        resultsTable.style.display = 'none';
+        noResults.style.display = 'block';
+        return;
+      }
+      noResults.style.display = 'none';
+      resultsTable.style.display = 'table';
+      // head
+      tableHead.innerHTML = '';
+      headers.forEach(h => {
+        const th = document.createElement('th'); th.textContent = h; tableHead.appendChild(th);
+      });
+      const thActions = document.createElement('th'); thActions.textContent = 'Azioni'; tableHead.appendChild(thActions);
+      // body
+      tableBody.innerHTML = '';
+      arr.forEach(rowObj => {
+        const tr = document.createElement('tr');
+        headers.forEach(h => {
+          const td = document.createElement('td'); td.textContent = rowObj[h] || ''; tr.appendChild(td);
+        });
+        const tdAct = document.createElement('td');
+        const divAct = document.createElement('div'); divAct.className='result-actions';
+        const share = document.createElement('button'); share.className='share-btn'; share.textContent='Share WhatsApp';
+        share.addEventListener('click', ()=> shareOnWhatsappRow(rowObj));
+        divAct.appendChild(share);
+        tdAct.appendChild(divAct);
+        tr.appendChild(tdAct);
+        tableBody.appendChild(tr);
+      });
+    }
+
+    function getRowByCouponValue(query) {
+      if (!query) return null;
+      const q = query.trim().toLowerCase();
+      // se c'è colonna coupon, usa quella per confrontare esatto
+      if (couponCol) {
+        return data.find(r => ((r[couponCol]||'').toLowerCase() === q) ) || null;
+      }
+      // altrimenti cerca in tutte le colonne
+      return data.find(r => Object.values(r).some(v=> (v||'').toLowerCase()===q)) || null;
+    }
+
+    function shareOnWhatsappRow(rowObj) {
+      const coupon = (rowObj['coupon']||rowObj[couponCol]||'').trim();
+      const posizione = (rowObj['posizione']||'').trim();
+      const ripiano = (rowObj['ripiano']||'').trim();
+      const cliente = (rowObj['cliente']||'').trim();
+      const lines = [];
+      if (coupon) lines.push(`Coupon ${coupon}`); else lines.push(`Coupon`);
+      if (posizione) lines.push(`Posizione: ${posizione}`);
+      if (ripiano) lines.push(`Ripiano: ${ripiano}`);
+      if (cliente) lines.push(`Cliente: ${cliente}`);
+      const text = lines.join('\n');
+      const url = `https://wa.me/?text=${encodeURIComponent(text)}`;
+      window.open(url, '_blank');
+    }
+
+    // share button for single result (uses currentNumber and row if present)
+    whatsappShare.addEventListener('click', ()=>{
+      if (!currentNumber) return;
+      const row = getRowByCouponValue(currentNumber);
+      if (row) shareOnWhatsappRow(row);
+      else {
+        const url = `https://wa.me/?text=${encodeURIComponent('Coupon ' + currentNumber)}`;
+        window.open(url, '_blank');
+      }
+    });
+
+    // --- ricerca ---
+    searchInput.addEventListener('input', () => doSearch(searchInput.value.trim()));
+
+    function doSearch(q) {
+      currentNumber = q;
+      if (!q) { renderResults(data); resultsInfo.textContent = data.length ? `Caricati ${data.length} righe.` : 'Nessun file caricato.'; singleResult.style.display='none'; return; }
+      const row = getRowByCouponValue(q);
+      if (row) {
+        singleResult.style.display='block';
+        singleText.innerHTML = `<strong>Coupon ${q}</strong>`;
+        singleMeta.textContent = `Posizione: ${row['posizione']||''} • Ripiano: ${row['ripiano']||''} • Cliente: ${row['cliente']||''}`;
+      } else {
+        singleResult.style.display='block';
+        singleText.innerHTML = `<strong>Numero:</strong> ${q} (non trovato nel CSV)`;
+        singleMeta.textContent = '';
+      }
+    }
+
+    clearBtn.addEventListener('click', ()=>{ searchInput.value=''; currentNumber=''; renderResults(data); resultsInfo.textContent = data.length ? `Caricati ${data.length} righe.` : 'Nessun file caricato.'; singleResult.style.display='none'; });
+
+    downloadBtn.addEventListener('click', ()=>{
+      if (!headers.length) { alert('Nessun dato da scaricare'); return; }
+      const rows = [];
+      const trs = tableBody.querySelectorAll('tr');
+      trs.forEach(tr => {
+        const cols = [];
+        tr.querySelectorAll('td').forEach(td => cols.push('"' + td.textContent.replace(/"/g,'""') + '"'));
+        rows.push(cols.join(','));
+      });
+      const csv = '"' + headers.join('","') + '"\n' + rows.join('\n');
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a'); a.href = url; a.download = 'risultati.csv'; a.click(); URL.revokeObjectURL(url);
+    });
+
+    // --- QR scanner ---
+    const qrModal = document.getElementById('qrModal');
+    const scanBtn = document.getElementById('scanBtn');
+    const closeQr = document.getElementById('closeQr');
+    let html5QrcodeScanner = null;
+
+    scanBtn.addEventListener('click', ()=>{
+      qrModal.style.display='flex';
+      if (!html5QrcodeScanner) {
+        html5QrcodeScanner = new Html5QrcodeScanner('qr-reader', { fps: 10, qrbox: 250 }, false);
+        html5QrcodeScanner.render(onScanSuccess, onScanFailure);
+      }
+    });
+
+    closeQr.addEventListener('click', async ()=>{
+      qrModal.style.display='none';
+      if (html5QrcodeScanner && html5QrcodeScanner.clear) {
+        try { await html5QrcodeScanner.clear(); } catch(e) { /* ignore */ }
+        html5QrcodeScanner = null; document.getElementById('qr-reader').innerHTML='';
+      }
+    });
+
+    function onScanSuccess(decodedText, decodedResult) {
+      searchInput.value = decodedText;
+      doSearch(decodedText);
+      currentNumber = decodedText;
+      if (html5QrcodeScanner && html5QrcodeScanner.clear) {
+        html5QrcodeScanner.clear().then(() => { qrModal.style.display='none'; html5QrcodeScanner = null; document.getElementById('qr-reader').innerHTML=''; }).catch(()=>{ qrModal.style.display='none'; html5QrcodeScanner=null; document.getElementById('qr-reader').innerHTML=''; });
+      } else { qrModal.style.display='none'; }
+    }
+    function onScanFailure(error) { /* ignore continuous failures */ }
+
+    // --- inizializzazione ---
+    resultsInfo.textContent = 'Nessun file caricato.';
+  </script>
+</body>
+</html>
